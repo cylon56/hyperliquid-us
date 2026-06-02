@@ -85,17 +85,72 @@ function fanout(coin: string, mid: number) {
   }
 }
 
+const HL_HTTP =
+  HL_NETWORK === "mainnet"
+    ? "https://api.hyperliquid.xyz/info"
+    : "https://api.hyperliquid-testnet.xyz/info";
+
+async function fetchCandles(
+  coin: string,
+  interval: string,
+  limit: number,
+): Promise<unknown[]> {
+  const endTime = Date.now();
+  const intervalMs: Record<string, number> = {
+    "1m": 60_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000,
+  };
+  const ms = intervalMs[interval] ?? 3_600_000;
+  const startTime = endTime - ms * limit;
+  const body = JSON.stringify({ type: "candleSnapshot", req: { coin, interval, startTime, endTime } });
+  const r = await fetch(HL_HTTP, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!r.ok) throw new Error(`HL candles ${r.status}`);
+  const raw = (await r.json()) as Array<{
+    T: number; o: string; h: string; l: string; c: string; v: string;
+  }>;
+  return raw.map((c) => ({ t: c.T, o: Number(c.o), h: Number(c.h), l: Number(c.l), c: Number(c.c), v: Number(c.v) }));
+}
+
 // ── HTTP (health + REST snapshot) ───────────────────────────────────────────
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
-  if (req.url === "/health") {
+  const url = new URL(req.url ?? "/", `http://localhost`);
+
+  if (url.pathname === "/health") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ ok: true, coins: mids.size, upstream: upstream?.readyState }));
     return;
   }
-  if (req.url === "/mids") {
+  if (url.pathname === "/mids") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(Object.fromEntries(mids)));
+    return;
+  }
+  if (url.pathname === "/candles") {
+    const coin = url.searchParams.get("coin") ?? "BTC";
+    const interval = url.searchParams.get("interval") ?? "1h";
+    const limit = Math.min(500, Number(url.searchParams.get("limit") ?? 120));
+    const cacheKey = `candles:${coin}:${interval}`;
+    try {
+      const cached = redis ? await redis.get(cacheKey) : null;
+      if (cached) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(cached);
+        return;
+      }
+      const candles = await fetchCandles(coin, interval, limit);
+      const body = JSON.stringify(candles);
+      if (redis) redis.set(cacheKey, body, "EX", 60).catch(() => {});
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(body);
+    } catch (e) {
+      res.writeHead(502, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: String(e) }));
+    }
     return;
   }
   res.writeHead(404);

@@ -5,20 +5,33 @@ import Link from "next/link";
 import { useEligibility } from "@/hooks/useEligibility";
 import { api } from "@/lib/client/api";
 import type { Market } from "@/lib/markets";
+import type { LiveMarket } from "@/app/api/markets/all/route";
 import { TradePanel } from "@/components/TradePanel";
 import { OutcomeCard } from "@/components/OutcomeCard";
+import { PriceChart } from "@/components/PriceChart";
+import { MarketBrowser } from "@/components/MarketBrowser";
+
+function liveToMarket(m: LiveMarket): Market {
+  return {
+    name: m.name,
+    product: m.product,
+    coin: m.coin,
+    assetId: m.assetId,
+  };
+}
 
 export default function TradePage() {
   const { data: status, isLoading } = useEligibility();
-  const [markets, setMarkets] = useState<Market[]>([]);
+  const [curated, setCurated] = useState<Market[]>([]);
   const [selected, setSelected] = useState<Market | null>(null);
+  const [showBrowser, setShowBrowser] = useState(false);
 
   const canTrade = status?.eligibility?.canTrade ?? false;
 
   useEffect(() => {
     if (!canTrade) return;
     api<{ markets: Market[] }>("/api/markets").then((r) => {
-      setMarkets(r.markets);
+      setCurated(r.markets);
       setSelected((s) => s ?? r.markets[0] ?? null);
     });
   }, [canTrade]);
@@ -27,7 +40,6 @@ export default function TradePage() {
     return <div className="card text-center text-muted">Loading…</div>;
   }
 
-  // The trading surface is unreachable until the server says canTrade.
   if (!canTrade) {
     return (
       <div className="card space-y-3 text-center">
@@ -42,20 +54,44 @@ export default function TradePage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-2 overflow-x-auto pb-1">
-        {markets.map((m) => (
+      {/* Quick-select curated pills + browse button */}
+      <div className="flex gap-2 overflow-x-auto pb-1 items-center">
+        {curated.map((m) => (
           <button
             key={m.coin}
-            onClick={() => setSelected(m)}
+            onClick={() => { setSelected(m); setShowBrowser(false); }}
             className={`pill shrink-0 ${
-              selected?.coin === m.coin ? "border-accent text-accent" : "border-border"
+              selected?.coin === m.coin && !showBrowser
+                ? "border-accent text-accent"
+                : "border-border"
             }`}
           >
             {m.name}
           </button>
         ))}
+        <button
+          onClick={() => setShowBrowser((v) => !v)}
+          className={`pill shrink-0 ml-auto ${showBrowser ? "border-accent text-accent" : "border-border text-muted"}`}
+        >
+          All markets ↓
+        </button>
       </div>
 
+      {/* Full market browser (all HyperCore) */}
+      {showBrowser && (
+        <MarketBrowser
+          selected={selected?.coin}
+          onSelect={(m) => {
+            setSelected(liveToMarket(m));
+            setShowBrowser(false);
+          }}
+        />
+      )}
+
+      {/* Price chart */}
+      {selected && <PriceChart coin={selected.coin} />}
+
+      {/* Trade panel */}
       {selected ? (
         selected.product === "outcome" ? (
           <OutcomeCard market={selected} />
