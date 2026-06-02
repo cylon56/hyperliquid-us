@@ -1,0 +1,102 @@
+// hyperliquid-us datastore
+// Links verified identity <-> trading address <-> compliance decision <-> agent wallet,
+// plus an append-only audit log. This is the server-authoritative compliance record.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WalletKind {
+  EMBEDDED // Turnkey passkey wallet
+  EXTERNAL // BYO wallet (MetaMask, Rabby, WalletConnect)
+}
+
+enum ComplianceStatus {
+  UNVERIFIED // no KYC submitted
+  PENDING    // KYC submitted, awaiting Sumsub decision
+  APPROVED   // KYC passed + geofence passed
+  REJECTED   // KYC failed
+  ON_HOLD    // re-screen hit / manual review
+  REVOKED    // previously approved, since revoked (geo change, sanctions hit)
+}
+
+enum AgentStatus {
+  NONE
+  PROVISIONED
+  REVOKED
+}
+
+model User {
+  id           String           @id @default(cuid())
+  // Primary trading address (lowercased EVM address). One identity per address.
+  address      String           @unique
+  walletKind   WalletKind
+  // Turnkey sub-organization id for embedded-wallet users (null for BYO)
+  turnkeySubOrgId String?
+  email        String?
+
+  // Compliance
+  status            ComplianceStatus @default(UNVERIFIED)
+  sumsubApplicantId String?          @unique
+  countryOfResidence String?         // ISO-3166 alpha-2 from KYC
+  usState           String?          // when country == US
+  lastScreenedAt    DateTime?
+  rejectionReason   String?
+
+  // Agent (API) wallet — the compliance chokepoint
+  agentStatus       AgentStatus @default(NONE)
+  agentAddress      String?
+  agentApprovedAt   DateTime?
+  agentRevokedAt    DateTime?
+  builderApproved   Boolean     @default(false)
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  auditLogs    AuditLog[]
+
+  @@index([status])
+  @@index([sumsubApplicantId])
+}
+
+// Append-only audit trail: every compliance decision and every reported trade outcome.
+model AuditLog {
+  id        String   @id @default(cuid())
+  user      User?    @relation(fields: [userId], references: [id])
+  userId    String?
+  address   String?
+  // e.g. KYC_DECISION, GEOFENCE_CHECK, AGENT_PROVISIONED, AGENT_REVOKED,
+  //      BUILDER_APPROVED, ORDER_RESULT, RESCREEN
+  eventType String
+  // Free-form JSON payload (decision details, order result, geo data)
+  payload   Json
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([address])
+  @@index([eventType])
+  @@index([createdAt])
+}
+
+// Daily builder fill-data ingestion for reconciliation/reporting.
+model BuilderFill {
+  id          String   @id @default(cuid())
+  day         String   // YYYY-MM-DD partition
+  address     String   // trader address
+  coin        String
+  side        String
+  px          String
+  sz          String
+  builderFee  String
+  tid         String   @unique // HL trade id, dedupes re-ingestion
+  time        DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([day])
+  @@index([address])
+}

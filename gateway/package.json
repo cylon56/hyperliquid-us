@@ -1,0 +1,23 @@
+{
+  "name": "hyperliquid-us-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pooled Hyperliquid public-data gateway: one upstream subscription, fanned out to clients with Redis caching.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "ioredis": "5.4.1",
+    "tsx": "4.19.2",
+    "ws": "8.18.0"
+  },
+  "devDependencies": {
+    "@types/ws": "8.5.13",
+    "@types/node": "20.16.13"
+  }
+}
