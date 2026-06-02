@@ -15,6 +15,8 @@ export interface Market {
   coin: string;
   // Resolved at runtime from HL meta; placeholder default
   assetId: number;
+  // Size decimal places for this market (from HL meta szDecimals)
+  szDecimals?: number;
   // Outcome-market specific
   outcome?: {
     question: string;
